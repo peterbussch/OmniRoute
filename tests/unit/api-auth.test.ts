@@ -705,6 +705,22 @@ test("requireManagementAuth accepts the legacy 32-character local CLI token", as
   assert.equal(res, null);
 });
 
+test("requireManagementAuth preserves middleware-verified loopback CLI auth after Next forwarding", async () => {
+  await setupAuth();
+  const token = getLegacyCliTokenSync();
+  const request = new Request("http://localhost:20128/api/providers", {
+    headers: {
+      [CLI_TOKEN_HEADER]: token,
+      [AUTHZ_HEADER_PEER_LOCALITY]: "loopback",
+      "x-forwarded-for": "127.0.0.1",
+    },
+  });
+
+  const res = await requireManagementAuth(request);
+
+  assert.equal(res, null);
+});
+
 test("requireManagementAuth returns null for OMNIROUTE_API_KEY env passthrough", async () => {
   await setupAuth();
   const envKey = "sk-env-root-" + Date.now();
