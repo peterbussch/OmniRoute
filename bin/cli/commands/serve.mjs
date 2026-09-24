@@ -252,7 +252,7 @@ export async function runServe(opts = {}) {
   let busyPids = await findListeningPids(dashboardPort);
   if (busyPids === null) {
     // Discovery tool missing/unusable (#14518): the bind probe is the guard.
-    if (!(await probePortFree(dashboardPort))) busyPids = [null];
+    busyPids = (await probePortFree(dashboardPort)) ? [] : [null];
   } else if (busyPids.length === 0) {
     // Discovery ran and saw nothing, but that window can race a starting
     // instance; a bind probe costs nothing and doubles as confirmation.

@@ -89,7 +89,12 @@ export async function findListeningPids(port, deps = {}) {
       .split("\n")
       .map((entry) => parseInt(entry, 10))
       .filter((entry) => Number.isFinite(entry) && entry > 0);
-  } catch {
+  } catch (err) {
+    // lsof exits 1 with empty output when nothing matches: that is a
+    // successful look that found no listener, not a discovery failure.
+    if (platform !== "win32" && err?.code === 1 && !String(err?.stdout ?? "").trim()) {
+      return [];
+    }
     // Tool missing (ENOENT) or unusable: "no listener" cannot be distinguished
     // from "cannot look" here, so report null and let the caller decide. The
     // serve preflight bind-probes the port in that case (#14518) — a false
@@ -106,16 +111,20 @@ export async function findListeningPids(port, deps = {}) {
 // actually observe (#14518 keeps the false-"busy" failure mode the worse one).
 export async function probePortFree(port, deps = {}) {
   const net = deps.net || (await import("node:net"));
-  return new Promise((resolve) => {
-    const probe = net.createServer();
-    probe.once("error", (err) => {
-      probe.close();
-      resolve(err.code !== "EADDRINUSE");
+  const bindable = (host) =>
+    new Promise((resolve) => {
+      const probe = net.createServer();
+      probe.once("error", (err) => {
+        probe.close();
+        resolve(err.code !== "EADDRINUSE");
+      });
+      probe.listen({ port, host }, () => {
+        probe.close(() => resolve(true));
+      });
     });
-    probe.listen(port, () => {
-      probe.close(() => resolve(true));
-    });
-  });
+  // macOS lets a wildcard bind succeed while 127.0.0.1:port is held, so a
+  // loopback-bound server is only visible to a loopback probe.
+  return (await bindable(undefined)) && (await bindable("127.0.0.1"));
 }
 
 function parseNetstatListeningPids(stdout, port) {

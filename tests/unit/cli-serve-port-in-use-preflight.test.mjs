@@ -101,6 +101,29 @@ test("findListeningPids returns null when the discovery binary does not exist", 
   assert.equal(pids, null, "a missing tool is 'unknown', not 'free'");
 });
 
+test("findListeningPids treats lsof's no-match exit as no listener, not unknown", async () => {
+  // lsof -ti :PORT exits 1 with empty stdout when the port is free. Reading that
+  // as null sent every normal macOS start down the unknown-discovery path.
+  const noMatch = Object.assign(new Error("Command failed: lsof -ti :20128"), {
+    code: 1,
+    stdout: "",
+  });
+  const pids = await findListeningPids(20128, {
+    platform: "darwin",
+    execFileAsync: async () => {
+      throw noMatch;
+    },
+  });
+  assert.deepEqual(pids, []);
+});
+
+test("serve preflight never leaves busyPids null when discovery is unknown and the port is free", async () => {
+  const src = await import("node:fs").then((fs) =>
+    fs.readFileSync(new URL("../../bin/cli/commands/serve.mjs", import.meta.url), "utf8")
+  );
+  assert.match(src, /busyPids = \(await probePortFree\(dashboardPort\)\) \? \[\] : \[null\];/);
+});
+
 test("findListeningPids returns null for a missing netstat on win32", async () => {
   const enoent = Object.assign(new Error("spawn netstat ENOENT"), { code: "ENOENT" });
   const pids = await findListeningPids(20128, {
