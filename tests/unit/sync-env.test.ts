@@ -190,3 +190,71 @@ test("syncEnv oauth scope only copies oauth defaults", () => {
     fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+// .env is where operators put JWT_SECRET and API_KEY_SECRET by hand, so sync-env writes it
+// owner-only, like the CLI's DATA_DIR/.env (GHSA-2pg2-xm9r-8544). POSIX-only: Windows has no
+// mode bits to check.
+const posix = process.platform !== "win32";
+const fileMode = (p: string) => fs.statSync(p).mode & 0o777;
+
+function withPrivateSync(fn: (roots: string[]) => void) {
+  const origDataDir = process.env.DATA_DIR;
+  const previousUmask = process.umask(0o002);
+  const roots = [createTempRoot(), createTempRoot()];
+  try {
+    process.env.DATA_DIR = roots[0];
+    fn(roots);
+  } finally {
+    process.umask(previousUmask);
+    if (origDataDir === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = origDataDir;
+    for (const rootDir of roots) {
+      fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+}
+
+test("syncEnv creates .env owner-only even under umask 002", { skip: !posix }, () => {
+  withPrivateSync(([fullRoot, oauthRoot]) => {
+    writeEnvExample(fullRoot);
+    writeOauthEnvExample(oauthRoot);
+    syncEnv({ rootDir: fullRoot, quiet: true });
+    syncEnv({ rootDir: oauthRoot, quiet: true, scope: "oauth" });
+    assert.equal(fileMode(path.join(fullRoot, ".env")), 0o600);
+    assert.equal(fileMode(path.join(oauthRoot, ".env")), 0o600);
+  });
+});
+
+test("syncEnv tightens an existing world-readable .env when it adds keys", { skip: !posix }, () => {
+  withPrivateSync(([rootDir]) => {
+    writeEnvExample(rootDir);
+    const envPath = path.join(rootDir, ".env");
+    fs.writeFileSync(envPath, "JWT_SECRET=operator-secret\n");
+    fs.chmodSync(envPath, 0o644);
+
+    syncEnv({ rootDir, quiet: true });
+
+    assert.match(fs.readFileSync(envPath, "utf8"), /^JWT_SECRET=operator-secret$/m);
+    assert.equal(fileMode(envPath), 0o600);
+  });
+});
+
+test(
+  "syncEnv tightens an existing world-readable .env with nothing to add",
+  { skip: !posix },
+  () => {
+    withPrivateSync(([rootDir]) => {
+      writeEnvExample(rootDir);
+      syncEnv({ rootDir, quiet: true });
+      const envPath = path.join(rootDir, ".env");
+      const before = fs.readFileSync(envPath, "utf8");
+      fs.chmodSync(envPath, 0o644);
+
+      const result = syncEnv({ rootDir, quiet: true });
+
+      assert.equal(result.added, 0);
+      assert.equal(fs.readFileSync(envPath, "utf8"), before);
+      assert.equal(fileMode(envPath), 0o600);
+    });
+  }
+);

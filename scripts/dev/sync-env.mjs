@@ -12,7 +12,7 @@
  *   - Skips commented lines from .env.example
  */
 
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -292,6 +292,22 @@ function replaceBlankSecret(content, key, value) {
   return pattern.test(content) ? content.replace(pattern, `${key}=${value}`) : content;
 }
 
+// This .env holds the generated JWT_SECRET / API_KEY_SECRET / STORAGE_ENCRYPTION_KEY, so keep
+// it owner-only like the CLI's DATA_DIR/.env (GHSA-2pg2-xm9r-8544).
+function makeEnvPrivate(envPath) {
+  try {
+    chmodSync(envPath, 0o600);
+  } catch {
+    // Best-effort: a no-op on Windows, and a file owned by another user must not fail the sync.
+  }
+}
+
+function writePrivateEnv(envPath, content) {
+  writeFileSync(envPath, content, { encoding: "utf8", mode: 0o600 });
+  // `mode` only applies when the file is created.
+  makeEnvPrivate(envPath);
+}
+
 export function syncEnv({ rootDir, quiet = false, scope = "full" } = {}) {
   const log = quiet ? () => {} : (message) => process.stderr.write(`[sync-env] ${message}\n`);
   const root = resolveRootDir(rootDir);
@@ -307,9 +323,7 @@ export function syncEnv({ rootDir, quiet = false, scope = "full" } = {}) {
 
   if (!existsSync(envPath)) {
     if (scope === "full") {
-      copyFileSync(envExamplePath, envPath);
-
-      let content = readFileSync(envPath, "utf8");
+      let content = readFileSync(envExamplePath, "utf8");
       let generated = 0;
 
       // Check once whether encrypted data exists — avoids repeated DB opens
@@ -339,7 +353,7 @@ export function syncEnv({ rootDir, quiet = false, scope = "full" } = {}) {
         }
       }
 
-      writeFileSync(envPath, content, "utf8");
+      writePrivateEnv(envPath, content);
       log(
         `✨ Created .env from .env.example (${exampleEntries.size} keys, ${generated} secrets generated)`
       );
@@ -352,10 +366,13 @@ export function syncEnv({ rootDir, quiet = false, scope = "full" } = {}) {
       ...missingEntries.map((entry) => `${entry.key}=${entry.value}`),
       "",
     ].join("\n");
-    writeFileSync(envPath, content, "utf8");
+    writePrivateEnv(envPath, content);
     log(`✨ Created .env with oauth defaults (${missingEntries.length} keys)`);
     return { created: true, added: missingEntries.length };
   }
+
+  // Repair an install whose .env predates the owner-only writes, even when nothing is added.
+  makeEnvPrivate(envPath);
 
   const { missingEntries } = getEnvSyncPlan({ rootDir: root, scope });
 
@@ -387,7 +404,7 @@ export function syncEnv({ rootDir, quiet = false, scope = "full" } = {}) {
   appendLines.push("");
 
   const currentContent = readFileSync(envPath, "utf8");
-  writeFileSync(envPath, `${currentContent.trimEnd()}\n${appendLines.join("\n")}`, "utf8");
+  writePrivateEnv(envPath, `${currentContent.trimEnd()}\n${appendLines.join("\n")}`);
   log(`📦 Synced .env — added ${missingEntries.length} missing keys`);
 
   return { created: false, added: missingEntries.length };
