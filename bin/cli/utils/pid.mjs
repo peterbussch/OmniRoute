@@ -122,9 +122,14 @@ export async function probePortFree(port, deps = {}) {
         probe.close(() => resolve(true));
       });
     });
-  // macOS lets a wildcard bind succeed while 127.0.0.1:port is held, so a
-  // loopback-bound server is only visible to a loopback probe.
-  return (await bindable(undefined)) && (await bindable("127.0.0.1"));
+  // macOS lets a bind on one address succeed while another address holds the
+  // port, so a server on 0.0.0.0 (the default), 127.0.0.1 or ::1 (localhost) is
+  // only visible to a probe on that same address. A host without one of these
+  // addresses gets EADDRNOTAVAIL, which reads as free.
+  for (const host of [undefined, "0.0.0.0", "127.0.0.1", "::1"]) {
+    if (!(await bindable(host))) return false;
+  }
+  return true;
 }
 
 function parseNetstatListeningPids(stdout, port) {
